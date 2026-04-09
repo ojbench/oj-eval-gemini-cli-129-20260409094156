@@ -8,16 +8,17 @@ using namespace std;
 struct Variable {
     string type;
     string value;
+    int depth;
 };
 
-vector<unordered_map<string, Variable>> scopes;
+unordered_map<string, vector<Variable>> global_vars;
+vector<vector<string>> scope_vars;
+int current_depth = 0;
 
 Variable* find_variable(const string& name) {
-    for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
-        auto var_it = it->find(name);
-        if (var_it != it->end()) {
-            return &(var_it->second);
-        }
+    auto it = global_vars.find(name);
+    if (it != global_vars.end() && !it->second.empty()) {
+        return &(it->second.back());
     }
     return nullptr;
 }
@@ -30,7 +31,7 @@ bool is_valid_int(const string& s) {
         start = 1;
     }
     for (size_t i = start; i < s.length(); ++i) {
-        if (!isdigit(s[i])) return false;
+        if (s[i] < '0' || s[i] > '9') return false;
     }
     return true;
 }
@@ -43,23 +44,21 @@ bool is_valid_string(const string& s) {
 
 vector<string> parse_line(const string& line) {
     vector<string> tokens;
-    string current;
+    int start = 0;
     bool in_quotes = false;
-    for (char c : line) {
-        if (c == '"') {
+    int n = line.length();
+    for (int i = 0; i < n; ++i) {
+        if (line[i] == '"') {
             in_quotes = !in_quotes;
-            current += c;
-        } else if (c == ' ' && !in_quotes) {
-            if (!current.empty()) {
-                tokens.push_back(current);
-                current.clear();
+        } else if (line[i] == ' ' && !in_quotes) {
+            if (i > start) {
+                tokens.push_back(line.substr(start, i - start));
             }
-        } else {
-            current += c;
+            start = i + 1;
         }
     }
-    if (!current.empty()) {
-        tokens.push_back(current);
+    if (start < n) {
+        tokens.push_back(line.substr(start));
     }
     return tokens;
 }
@@ -69,9 +68,13 @@ string add_values(const string& type, const string& v1, const string& v2) {
         long long sum = stoll(v1) + stoll(v2);
         return to_string(sum);
     } else {
-        string s1 = v1.substr(1, v1.length() - 2);
-        string s2 = v2.substr(1, v2.length() - 2);
-        return '"' + s1 + s2 + '"';
+        string res;
+        res.reserve(v1.length() + v2.length() - 1);
+        res += '"';
+        res.append(v1, 1, v1.length() - 2);
+        res.append(v2, 1, v2.length() - 2);
+        res += '"';
+        return res;
     }
 }
 
@@ -91,7 +94,7 @@ int main() {
         return 0;
     }
 
-    scopes.push_back(unordered_map<string, Variable>());
+    scope_vars.push_back(vector<string>());
 
     for (int i = 0; i < n; ++i) {
         if (!getline(cin, line)) break;
@@ -114,15 +117,20 @@ int main() {
             if (tokens.size() != 1) {
                 valid = false;
             } else {
-                scopes.push_back(unordered_map<string, Variable>());
+                current_depth++;
+                scope_vars.push_back(vector<string>());
             }
         } else if (cmd == "Dedent") {
             if (tokens.size() != 1) {
                 valid = false;
-            } else if (scopes.size() <= 1) {
+            } else if (current_depth == 0) {
                 valid = false;
             } else {
-                scopes.pop_back();
+                for (const string& name : scope_vars.back()) {
+                    global_vars[name].pop_back();
+                }
+                scope_vars.pop_back();
+                current_depth--;
             }
         } else if (cmd == "Declare") {
             if (tokens.size() != 4) {
@@ -134,14 +142,18 @@ int main() {
 
                 if (type != "int" && type != "string") {
                     valid = false;
-                } else if (scopes.back().count(name) > 0) {
-                    valid = false;
-                } else if (type == "int" && !is_valid_int(value)) {
-                    valid = false;
-                } else if (type == "string" && !is_valid_string(value)) {
-                    valid = false;
                 } else {
-                    scopes.back()[name] = {type, value};
+                    auto& vec = global_vars[name];
+                    if (!vec.empty() && vec.back().depth == current_depth) {
+                        valid = false;
+                    } else if (type == "int" && !is_valid_int(value)) {
+                        valid = false;
+                    } else if (type == "string" && !is_valid_string(value)) {
+                        valid = false;
+                    } else {
+                        vec.push_back({type, value, current_depth});
+                        scope_vars.back().push_back(name);
+                    }
                 }
             }
         } else if (cmd == "Add") {
